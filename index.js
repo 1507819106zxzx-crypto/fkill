@@ -196,6 +196,45 @@ const getCurrentProcessParentsPID = processes => {
 	return pids;
 };
 
+const getDescendantPids = (processes, pid) => {
+	const childrenByParent = new Map();
+
+	for (const process_ of processes) {
+		const siblings = childrenByParent.get(process_.ppid) ?? [];
+		siblings.push(process_.pid);
+		childrenByParent.set(process_.ppid, siblings);
+	}
+
+	const descendants = [];
+	const queue = [...(childrenByParent.get(pid) ?? [])];
+
+	while (queue.length > 0) {
+		const childPid = queue.shift();
+		descendants.push(childPid);
+		queue.push(...(childrenByParent.get(childPid) ?? []));
+	}
+
+	return descendants;
+};
+
+const nonWindowsKillTree = async (input, options) => {
+	if (typeof input !== 'number' || input <= 0 || options.tree === false) {
+		await kill(input, options);
+		return;
+	}
+
+	const processes = await psList();
+	const pids = getCurrentProcessParentsPID(processes);
+	const descendantPids = getDescendantPids(processes, input)
+		.filter(pid => !pids.includes(pid));
+
+	await Promise.all(descendantPids.reverse().map(async pid => {
+		await kill(pid, options);
+	}));
+
+	await kill(input, options);
+};
+
 const waitForProcessExit = async (parsedInputsMap, timeout, silent) => {
 	const endTime = Date.now() + timeout;
 	let interval = ALIVE_CHECK_MIN_INTERVAL;
@@ -246,7 +285,12 @@ const killWithLimits = async (input, options) => {
 		return;
 	}
 
-	await kill(input, options);
+	if (process.platform === 'win32') {
+		await kill(input, options);
+		return;
+	}
+
+	await nonWindowsKillTree(input, options);
 };
 
 export default async function fkill(inputs, options = {}) {

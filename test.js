@@ -215,6 +215,42 @@ test('force works properly for process ignoring SIGTERM', async () => {
 	await noopProcessKilled(pid);
 });
 
+test('tree kills child processes along with the parent process', async () => {
+	const pidFile = path.join(os.tmpdir(), `fkill-tree-${process.pid}-${Date.now()}.json`);
+	const child = childProcess.spawn(process.execPath, ['fixture-tree.js', pidFile], {
+		stdio: 'ignore',
+	});
+	const {pid} = child;
+
+	try {
+		const timeout = 2000;
+		const start = Date.now();
+		while (!fs.existsSync(pidFile)) {
+			if (Date.now() - start > timeout) {
+				throw new Error(`Process tree fixture did not become ready within ${timeout}ms`);
+			}
+
+			await delay(10); // eslint-disable-line no-await-in-loop
+		}
+
+		const {childPid} = JSON.parse(fs.readFileSync(pidFile, 'utf8'));
+		await waitForReady(childPid);
+
+		assert.strictEqual(await processExists(pid), true);
+		assert.strictEqual(await processExists(childPid), true);
+
+		await fkill(pid, {force: true, waitForExit: 2000});
+		await noopProcessKilled(pid);
+		await noopProcessKilled(childPid);
+	} finally {
+		if (fs.existsSync(pidFile)) {
+			fs.unlinkSync(pidFile);
+		}
+
+		await fkill(pid, {force: true, silent: true});
+	}
+});
+
 test('forceAfterTimeout works properly for process ignoring SIGTERM', async () => {
 	const child = childProcess.spawn(process.execPath, ['fixture-ignore-sigterm.js']);
 	const {pid} = child;
